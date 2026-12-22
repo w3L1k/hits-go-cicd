@@ -1,0 +1,41 @@
+name: Build notifications
+on:
+  workflow_run:
+    workflows: ["Notes CI"]
+    types: [completed]
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: notes-build-log
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    if: github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # No checkout or artifact download in this privileged webhook handler.
+      - name: Append a Markdown notification to the build journal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+          REV: ${{ github.event.workflow_run.head_sha }}
+          NUMBER: ${{ github.event.workflow_run.run_number }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+          issue=$(gh api "repos/$REPO/issues?creator=github-actions%5Bbot%5D&state=open" \
+            --jq '[.[] | select(.title=="Notes CI · Журнал сборок")][0].number // empty')
+          if [[ -z "$issue" ]]; then
+            issue=$(gh api -X POST "repos/$REPO/issues" -f title="Notes CI · Журнал сборок" \
+              -f body="Подпишитесь на этот Issue, чтобы получать уведомления о сборках. Подробности и артефакты доступны по ссылкам в комментариях." --jq .number)
+          fi
+          printf -v message '### [%s · Сборка #%s](%s)\n\n**Событие** `%s` · **Коммит** [`%.8s`](https://github.com/%s/commit/%s)' \
+            "$RESULT" "$NUMBER" "$RUN_URL" "$EVENT" "$REV" "$REPO" "$REV"
+          gh api -X POST "repos/$REPO/issues/$issue/comments" -f body="$message" --jq .html_url

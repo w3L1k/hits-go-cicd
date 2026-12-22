@@ -1,0 +1,6 @@
+.env
+/dist/
+/coverage.*
+/site/node_modules/
+/site/build/
+/site/.docusaurus/
