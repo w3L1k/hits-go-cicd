@@ -1,13 +1,15 @@
 package controllers
 
 import (
+	"encoding/json"
+	"errors"
+	"github.com/gorilla/mux"
+	"github.com/jinzhu/gorm"
 	"go-app/db"
 	"go-app/models"
 	u "go-app/utils"
-	"encoding/json"
-	"github.com/gorilla/mux"
-	"github.com/jinzhu/gorm"
 	"net/http"
+	"strconv"
 )
 
 var NoteCreate = func(w http.ResponseWriter, r *http.Request) {
@@ -20,6 +22,7 @@ var NoteCreate = func(w http.ResponseWriter, r *http.Request) {
 	}
 
 	db := db.GetDB()
+	Note.ID = 0
 	err = db.Create(Note).Error
 
 	if err != nil {
@@ -33,11 +36,14 @@ var NoteCreate = func(w http.ResponseWriter, r *http.Request) {
 var NoteRetrieve = func(w http.ResponseWriter, r *http.Request) {
 	Note := &models.Note{}
 
-	params := mux.Vars(r)
-	id := params["id"]
+	id, err := strconv.ParseUint(mux.Vars(r)["id"], 10, 63)
+	if err != nil || id == 0 {
+		u.HandleBadRequest(w, errors.New("invalid id"))
+		return
+	}
 
 	db := db.GetDB()
-	err := db.First(&Note, id).Error
+	err = db.First(Note, "id = ?", id).Error
 
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -61,11 +67,14 @@ var NoteRetrieve = func(w http.ResponseWriter, r *http.Request) {
 var NoteUpdate = func(w http.ResponseWriter, r *http.Request) {
 	Note := &models.Note{}
 
-	params := mux.Vars(r)
-	id := params["id"]
+	id, err := strconv.ParseUint(mux.Vars(r)["id"], 10, 63)
+	if err != nil || id == 0 {
+		u.HandleBadRequest(w, errors.New("invalid id"))
+		return
+	}
 
 	db := db.GetDB()
-	err := db.First(&Note, id).Error
+	err = db.First(Note, "id = ?", id).Error
 
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -84,7 +93,7 @@ var NoteUpdate = func(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = db.Model(&Note).Updates(newNote).Error
+	err = db.Model(Note).Updates(map[string]interface{}{"title": newNote.Title, "content": newNote.Content}).Error
 
 	if err != nil {
 		u.HandleBadRequest(w, err)
@@ -94,11 +103,14 @@ var NoteUpdate = func(w http.ResponseWriter, r *http.Request) {
 }
 
 var NoteDelete = func(w http.ResponseWriter, r *http.Request) {
-	params := mux.Vars(r)
-	id := params["id"]
+	id, err := strconv.ParseUint(mux.Vars(r)["id"], 10, 63)
+	if err != nil || id == 0 {
+		u.HandleBadRequest(w, errors.New("invalid id"))
+		return
+	}
 
 	db := db.GetDB()
-	err := db.Delete(&models.Note{}, id).Error
+	err = db.Delete(&models.Note{}, "id = ?", id).Error
 
 	if err != nil {
 		u.HandleBadRequest(w, err)

@@ -1,17 +1,17 @@
 package db
 
 import (
-	"go-app/models"
 	"fmt"
 	"github.com/jinzhu/gorm"
 	_ "github.com/jinzhu/gorm/dialects/postgres"
 	log "github.com/sirupsen/logrus"
+	"go-app/models"
 	"os"
 )
 
 var db *gorm.DB
 
-func init() {
+func Connect() {
 	username := os.Getenv("db_user")
 	password := os.Getenv("db_pass")
 	dbName := os.Getenv("db_name")
@@ -47,4 +47,3 @@ func migrateSchema() error {
 
 	return err
 }
-
