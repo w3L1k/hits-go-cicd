@@ -1,0 +1,51 @@
+name: Deploy a single environment
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    timeout-minutes: 10
+    env:
+      TARGET: ${{ inputs.target }}
+      COMPOSE_PROJECT_NAME: notes-${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: notes-linux-amd64
+          path: dist
+      - name: Verify the build and prepare an isolated database
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          echo "DB_PASSWORD=$password" >> "$GITHUB_ENV"
+      - name: Start API and PostgreSQL on the runner
+        run: |
+          docker compose up --build --wait --wait-timeout 90
+          docker compose ps
+      - name: Test release and CRUD
+        shell: bash
+        run: |
+          scripts/smoke.sh | tee smoke.log
+          printf '### %s · %s\n\nTemporary VM · PostgreSQL and API\n\n' "$TARGET" "$(cat dist/VERSION)" >> "$GITHUB_STEP_SUMMARY"
+          grep '^PASS' smoke.log | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY"
+      - if: failure() && env.DB_PASSWORD != ''
+        run: docker compose logs --tail=80
+      - if: always() && env.DB_PASSWORD != ''
+        run: docker compose down -v
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-${{ inputs.target }}
+          path: smoke.log
+          retention-days: 30

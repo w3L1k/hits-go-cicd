@@ -1,0 +1,18 @@
+:root {
+  --ifm-color-primary: #12645c;
+  --ifm-color-primary-dark: #105a53;
+  --ifm-color-primary-darker: #0f554e;
+  --ifm-color-primary-darkest: #0d4640;
+  --ifm-color-primary-light: #146e65;
+  --ifm-color-primary-lighter: #15736a;
+  --ifm-color-primary-lightest: #178278;
+  --ifm-line-height-base: 1.7;
+  --ifm-code-font-size: 90%;
+  --ifm-navbar-shadow: 0 1px 0 var(--ifm-color-emphasis-200);
+}
+[data-theme='dark'] { --ifm-color-primary: #58dfc4; }
+.navbar__title::before { content:'//'; color:var(--ifm-color-primary); padding-right:.6rem; }
+.markdown h1 { font-size:clamp(2rem,4vw,2.7rem); letter-spacing:-.035em; }
+.markdown h2 { font-size:1.55rem; }
+.markdown table {font-size:.94rem;}
+.theme-doc-markdown {padding-top:1rem;}

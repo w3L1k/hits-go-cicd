@@ -1,0 +1,178 @@
+name: Notes CI
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+    branches: [master, develop]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Deployment plan (dry run)
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+          DEPLOY_ENABLED: ${{ vars.DEPLOY_ENABLED }}
+        run: scripts/plan.sh
+
+  lint:
+    name: Code Quality · Go and workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+      - name: Check formatting and Go diagnostics
+        run: |
+          files=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+          if [[ -n "$files" ]]; then echo "$files"; exit 1; fi
+          go vet ./...
+      - name: Lint YAML expressions and shell scripts
+        run: |
+          scripts/tools.sh quality
+          "$RUNNER_TEMP/actionlint" -shellcheck=""
+          shellcheck scripts/*.sh
+          DB_PASSWORD=example docker compose config --quiet
+
+  unit:
+    if: github.ref_type == 'branch' && (github.head_ref || github.ref_name) != 'master'
+    runs-on: ubuntu-latest
+    outputs:
+      coverage: ${{ steps.test.outputs.coverage }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+      - id: test
+        run: |
+          go test -v -race -coverpkg=./... -coverprofile=coverage.out ./...
+          go tool cover -html=coverage.out -o coverage.html
+          coverage=$(go tool cover -func=coverage.out | awk '/^total:/ {print $NF}')
+          echo "coverage=$coverage" >> "$GITHUB_OUTPUT"
+          echo "### Unit coverage · $coverage" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage.*
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/go
+      - run: scripts/tools.sh security
+      - name: SAST · gosec
+        run: '"$RUNNER_TEMP/gosec" -fmt=json -out=gosec.json -stdout -verbose=text ./...'
+      - name: Secret detection · entire history
+        if: always()
+        run: '"$RUNNER_TEMP/gitleaks" git --redact --report-format json --report-path gitleaks.json .'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: security-reports
+          path: |
+            gosec.json
+            gitleaks.json
+
+  quality-report:
+    needs: [lint, unit, security]
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Publish Code Quality on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.number }}
+          LINT: ${{ needs.lint.result }}
+          UNIT: ${{ needs.unit.result }}
+          COVERAGE: ${{ needs.unit.outputs.coverage }}
+          SECURITY: ${{ needs.security.result }}
+        run: |
+          printf -v report '### Code Quality\n\n| Проверка | Статус |\n|---|---|\n| gofmt, vet, actionlint, ShellCheck | %s |\n| Unit и race detector | %s |\n| Покрытие Go | %s |\n| gosec и Gitleaks | %s |\n\n[Логи и отчёты](%s/%s/actions/runs/%s)' \
+            "$LINT" "$UNIT" "$COVERAGE" "$SECURITY" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --create-if-none --body "$report"
+
+  build:
+    runs-on: ubuntu-latest
+    needs: [plan, lint, security, unit]
+    if: >-
+      !cancelled() && needs.plan.outputs.build == 'true' &&
+      needs.lint.result == 'success' && needs.security.result == 'success' &&
+      (needs.unit.result == 'success' || needs.unit.result == 'skipped')
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+      - name: Build once for Linux
+        run: |
+          version="sha-${GITHUB_SHA:0:8}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version="$GITHUB_REF_NAME"; fi
+          scripts/build.sh "$version"
+      - name: Generate CycloneDX SBOM with Syft
+        run: |
+          scripts/tools.sh sbom
+          "$RUNNER_TEMP/syft" scan file:dist/notes -o cyclonedx-json=dist/sbom.cdx.json
+          jq -e '.components | length > 0' dist/sbom.cdx.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: notes-linux-amd64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  deploy:
+    needs: [plan, build]
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      needs.plan.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: ${{ matrix.target }}
+
+  release:
+    if: >-
+      !cancelled() && github.ref_type == 'tag' && github.event_name == 'push' &&
+      needs.deploy.result == 'success'
+    needs: [deploy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: notes-linux-amd64
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release.sh
