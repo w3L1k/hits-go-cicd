@@ -28,4 +28,4 @@ if [[ "$build" == true && "$DEPLOY_ENABLED" == true && "$GITHUB_EVENT_NAME" != p
 fi
 echo "build=$build" >> "$GITHUB_OUTPUT"
 echo "targets=$targets" >> "$GITHUB_OUTPUT"
-printf '### Deployment plan\n\nBuild · %s  \nMatrix · `%s`\n' "$build" "$targets" >> "$GITHUB_STEP_SUMMARY"
+printf '### Deployment plan\n\nBuild · %s  \nMatrix · %s\n' "$build" "$targets" >> "$GITHUB_STEP_SUMMARY"
