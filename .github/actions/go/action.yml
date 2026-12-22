@@ -1,0 +1,12 @@
+name: Prepare Go
+description: Use the Go version and checksums from this repository
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        cache-dependency-path: go.sum
+        check-latest: true
+    - shell: bash
+      run: go mod download && go mod verify
